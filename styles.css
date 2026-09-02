@@ -1,0 +1,578 @@
+* { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent !important; }
+*:focus { outline: none !important; box-shadow: none; }
+
+:root {
+    --neon-green: #39FF14;
+    --neon-yellow: #FFD200;
+}
+
+html, body {
+    height: 100%;
+    overflow: hidden; /* Locks the layout — no vertical or horizontal scrolling */
+}
+
+/* Painted on <html> too (not just <body>) so the very first frame — before body's
+   gradient has painted, and behind the phone's rounded corners / gesture-bar area
+   revealed by viewport-fit=cover — is never a flash of default white. Same solid
+   tone as the gradient's darkest stop, so the seam is invisible. */
+html {
+    background-color: #1A1A2E;
+}
+
+body { 
+    font-family: 'Poppins', sans-serif; 
+    font-weight: 700; 
+    background: linear-gradient(180deg, #2D2D48 0%, #1A1A2E 100%); 
+    background-attachment: fixed; /* Keeps the gradient anchored to the viewport, not the (locked) document, so it can never reveal a seam if height rounds up a sub-pixel */
+    color: #FFFFFF; 
+    width: 100%;
+    position: fixed;
+    inset: 0;
+    overscroll-behavior: none;
+    /* GPU compositing for the fixed root layer — keeps the browser from repainting
+       this element via the CPU during fast flicks elsewhere on the page, which is
+       what produced the brief white flash during rapid scroll/drag gestures. */
+    transform: translateZ(0);
+    -webkit-transform: translateZ(0);
+    backface-visibility: hidden;
+}
+button, input, select { font-family: 'Poppins', sans-serif; }
+
+
+/* ========================================================= */
+/* BACKGROUND SYSTEM LAYOUT ARCHITECTURE (120FPS UPGRADE)   */
+/* Single-screen, no-scroll, vertically balanced layout      */
+/* ========================================================= */
+
+.master-layout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  height: 100vh;
+  height: 100dvh;
+  width: 100%;
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  
+  /* Increased the second value from 2.5vh to 6vh to push it lower.
+     env(safe-area-inset-*) is folded straight into the existing padding (not added
+     as extra padding elsewhere) so notch/gesture-bar phones get correctly inset
+     content — content never sits under the physical nav/home-indicator area —
+     without changing spacing at all on ordinary rectangular screens (env() reads 0
+     there). Wrapped in @supports so browsers without safe-area support keep the
+     original clamp() values exactly as before. */
+  padding: clamp(10px, 6vh, 40px) 12px 10px;
+}
+@supports (padding: max(0px)) {
+  .master-layout {
+    padding-top: max(clamp(10px, 6vh, 40px), env(safe-area-inset-top));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+
+
+
+/* --- Section 1: Top Title Banner (Grand Prizes) --- */
+.grand-prizes-pill {
+  position: absolute;       /* Frees it from layout restrictions */
+  top: 4vh;                /* Controls distance from the top screen edge (Adjust this to go up/down) */
+  left: 50%;               /* Works with transform to perfectly center it horizontally */
+  transform: translateX(-50%); 
+  
+  border: 1.5px solid var(--neon-green);
+  color: #FFFFFF;
+  font-size: clamp(0.85rem, 2.6vw, 1.1rem);
+  font-weight: 800;
+  padding: 10px 26px;
+  border-radius: 36px;
+  text-transform: uppercase;
+  background: rgba(57, 255, 20, 0.06);
+  z-index: 10;
+  box-shadow: 0 0 10px rgba(57, 255, 20, 0.3);
+  filter: drop-shadow(0 0 6px rgba(57, 255, 20, 0.5));
+  transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, filter 0.25s ease;
+}
+
+/* NO PRIZES State: toggled via JS (updatePrizeHeaderPill in script.js) whenever the
+   live Grand Prizes pool is empty/archived. Red glow pill, clean white text, exact
+   spelling "NO PRIZES". */
+.grand-prizes-pill.no-prizes-state {
+  border-color: #FF3B30;
+  background: rgba(255, 0, 0, 0.10);
+  box-shadow: 0 0 12px rgba(255, 0, 0, 0.6);
+  filter: drop-shadow(0 0 6px rgba(255, 0, 0, 0.5));
+}
+.grand-prizes-pill.no-prizes-state span { color: #FFFFFF; }
+
+
+/* --- Section 1b: Prize List Counter (top-left status box, beside the pill) ---
+   Same font-size/weight family as .grand-prizes-pill (per design spec: "font and
+   text size same as the Grand/NO PRIZES pill/badge") so the two read as a matched
+   pair, but styled as a neutral dark status chip rather than a neon-outlined pill —
+   it's a live stock counter, not a state indicator. */
+.prize-list-status {
+  position: absolute;
+  top: 4vh;                /* Matches .grand-prizes-pill's vertical placement exactly */
+  left: 12px;
+  color: #FFFFFF;
+  font-size: clamp(0.85rem, 2.6vw, 1.1rem);
+  font-weight: 800;
+  padding: 10px 20px;
+  border-radius: 36px;
+  text-transform: uppercase;
+  background: #252538;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  z-index: 10;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+@supports (padding: max(0px)) {
+  .prize-list-status {
+    left: max(12px, env(safe-area-inset-left));
+  }
+}
+
+
+/* --- Section 2: Infinite Touch Swiper --- */
+.carousel-viewport {
+    width: 100%;
+    height: clamp(130px, 20vh, 168px);
+    position: relative;
+    z-index: 1; /* Bottom Layer — Explicit Z-Index Architecture */
+    overflow: visible; /* Allow card drop-shadows to render fully, unclipped */
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    touch-action: pan-y;
+    cursor: grab;
+
+    /* This pushes the carousel down without moving the Grand Prizes title */
+    margin-top: 55px;
+
+    /* Single source of truth for card spacing, read by HighEndCarousel.measure() in
+       script.js. Scales with the same fluid unit family as .carousel-card's width
+       (clamp()) so the negative-space signature stays identical at 1, 2, or 10+ cards
+       across every breakpoint instead of a hardcoded pixel value fighting the layout. */
+    --carousel-gap: clamp(24px, 4.5vh, 38px);
+}
+.carousel-track {
+    position: relative;
+    width: 0; /* Base Math Core (Zero-anchored) */
+    height: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+.carousel-card {
+    position: absolute;
+    width: clamp(132px, 19.5vh, 162px); /* Enlarged further per reference layout */
+    aspect-ratio: 1 / 1;
+    background: rgba(45, 45, 72, 0.5);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 20px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+    will-change: transform, opacity;
+    transform: translate3d(0, 0, 0); /* GPU compositing layer */
+    backface-visibility: hidden;
+    contain: layout paint; /* Scopes recalculation to each card so per-frame transform updates never trigger sibling layout/paint */
+    /* Clean, professional, seamless drop shadow — never clipped */
+    filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.45)) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.3));
+}
+.carousel-card img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+
+
+
+/* --- Section 3 & 4: Character Canvas & Core Widget --- */
+.main-interface-wrapper {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    flex: 1;
+    justify-content: center;
+    min-height: 0;
+   
+    margin-top: -25vh; 
+}
+
+
+
+.character-container {
+    position: relative;
+    z-index: 2; /* Middle Layer — directly behind the core widget card */
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    margin-bottom: 0vh; /* Pulls the character down behind the widget card */
+    margin-top: 10vh; /* Lets the character's upper body rise just above the carousel */
+    line-height: 0;
+    pointer-events: none;
+    max-height: 42vh;
+}
+.hero-barbarian {
+    width: 300px;
+    max-width: 82vw;
+    max-height: 82vh;
+    object-fit: contain;
+    display: block;
+    filter: drop-shadow(0 15px 15px rgba(0,0,0,0.6));
+    transform: translate3d(0, 0, 0);
+}
+
+.core-widget-card {
+    background: #252538;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 24px;
+    padding: clamp(16px, 3vh, 28px) 20px clamp(14px, 2.5vh, 18px) 20px;
+    text-align: center;
+    width: 90%;
+    max-width: 400px;
+    position: relative;
+    z-index: 3; /* Sits IN FRONT of the character layer */
+    box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+}
+
+
+.t-zerone-logo {
+    width: clamp(100px, 15vh, 130px); /* Slightly enlarged to adjust the logo */
+    max-width: 65%;
+    height: auto;
+    /* Negative margins to reduce the top and bottom spacing */
+    margin: -20px auto -20px auto; 
+    display: block;
+    object-fit: cover; /* Changed to cover to eliminate the gap */
+    transform: scale(1.15); /* Zooms in slightly to visually crop out the transparent bounding box */
+}
+
+
+
+
+.shiny-lucky-draw {
+    font-size: clamp(1.9rem, 5.6vw, 2.7rem);
+    font-weight: 900;
+    margin: 0;
+    background: linear-gradient(120deg, #FFD200 35%, #FFFFFF 50%, #FFD200 65%);
+    background-size: 200% auto;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: typographyShineSweep 2.5s linear infinite;
+    letter-spacing: 1px;
+}
+@keyframes typographyShineSweep { to { background-position: 200% center; } }
+
+.sub-label-white {
+    color: #FFFFFF;
+    font-size: clamp(0.7rem, 2vw, 0.80rem);
+    font-weight: 700;
+    margin-top: 2px;
+    margin-bottom: clamp(14px, 2.8vh, 25px);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+}
+
+.ready-to-spin-wrapper {
+    border: 2px solid rgba(255, 210, 0, 0.8);
+    border-radius: 16px;
+    padding: clamp(12px, 2.2vh, 18px) 15px;
+    background: rgba(10, 10, 15, 0.6);
+    box-shadow: 0 0 20px rgba(255, 210, 0, 0.2), inset 0 0 10px rgba(255, 210, 0, 0.15); /* Spec Backlight */
+    margin: 0 auto;
+}
+.slot-text-window {
+    color: #FFFFFF;
+    font-size: clamp(1.15rem, 3.6vw, 1.4rem);
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: all 0.2s;
+    contain: content; /* Scopes the rapid text swaps during spin to this box only — no sibling reflow */
+}
+.motion-blur { filter: blur(7px); opacity: 0.55; transform: scale(1.05); will-change: filter, transform, opacity; }
+
+
+/* --- Section 5: Refactored Pill Control Actions --- */
+.control-actions-row {
+    display: flex;
+    gap: 15px;
+    justify-content: center;
+    width: 90%;
+    max-width: 400px;
+    margin-top: clamp(10px, 2vh, 20px); /* Shifted upward vs. previous spacing */
+    z-index: 3;
+}
+.pill-btn {
+    flex: 1;
+    border-radius: 50px !important; /* Perfect Pill Match */
+    font-size: clamp(1.05rem, 3.4vw, 1.3rem);
+    font-weight: 800;
+    padding: clamp(12px, 2.4vh, 16px) 0;
+    border: none;
+    cursor: pointer;
+    transition: transform 0.15s, opacity 0.2s, box-shadow 0.2s;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    will-change: transform; /* GPU-composited press/scale feedback */
+}
+.pill-btn:active { transform: scale(0.92); }
+
+.stop-btn {
+    background-color: #832C3B;
+    color: rgba(255, 255, 255, 0.4);
+}
+.stop-btn:not(:disabled) {
+    background-color: #FF3B30;
+    color: #FFFFFF;
+    box-shadow: 0 8px 25px rgba(255, 59, 48, 0.5);
+}
+.start-btn {
+    background-color: #00D23A;
+    color: #FFFFFF;
+    box-shadow: 0 8px 25px rgba(0, 210, 58, 0.4);
+}
+
+/* Unified Locked "Type" (NO PRIZES): same disabling BEHAVIOR as the STOP button —
+   dimmed, no glow, no hover/press feedback, fully inert to pointer interaction — but
+   each button keeps its own base color (START stays green, just dimmed via opacity
+   instead of swapping to STOP's muted red). */
+.pill-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    box-shadow: none;
+    pointer-events: none;
+}
+.pill-btn:disabled:hover,
+.pill-btn:disabled:active {
+    transform: none;
+    box-shadow: none;
+}
+
+
+/* ============================================== */
+/* ORIGINAL MODALS & GLOBAL LOGIC GUARDS KEPT   */
+/* ============================================== */
+@keyframes fadeInAnimation { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+/* UNIFIED GLOBAL IMAGE LOADING ANIMATION (Task 1)
+   This is the exact skeleton/shimmer loader already used by the No Prize and Winner
+   popup images. It is a plain element selector (img.img-loading), so it already applies
+   to ANY image on the page that carries this class — no duplicate/second animation was
+   created. script.js now also applies this same class to the dynamic Carousel images
+   (added + removed via onload), so every dynamic image container on the site shares this
+   one loading animation. Untouched visually — same gradient, same timing, same class name. */
+img.img-loading { animation: skeletonPulse 1.5s infinite ease-in-out; background: linear-gradient(90deg, #252538 25%, #34344e 50%, #252538 75%); background-size: 200% 100%; color: transparent; min-height: 80px; background-color: #2D2D48; }
+@keyframes skeletonPulse { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+
+/* Universal Buttons & Inputs */
+.btn { font-weight: 800; border: none; border-radius: 24px; padding: 15px 35px; font-size: 1.1rem; cursor: pointer; text-align: center; transition: transform 0.15s ease, background 0.2s ease, box-shadow 0.2s ease; display: inline-block; letter-spacing: 0.5px; will-change: transform; }
+.btn:active { transform: scale(0.92) !important; box-shadow: none !important; }
+.btn-action-green { background-color: #34C759; color: #FFFFFF; box-shadow: 0 6px 25px rgba(52, 199, 89, 0.3); min-width: 220px; }
+.btn-action-green:hover:not(:disabled) { background-color: #30D158; box-shadow: 0 8px 30px rgba(52, 199, 89, 0.5); }
+.btn-secondary-soft { background-color: rgba(255, 255, 255, 0.1); color: #E2E2EC; border: 1px solid rgba(255, 255, 255, 0.15); width: 100%; }
+.btn-secondary-soft:hover { background-color: rgba(255, 255, 255, 0.15); color: #FFF; }
+.btn-sm { padding: 8px 18px; font-size: 0.9rem; border-radius: 14px; }
+.btn:disabled { opacity: 0.35; cursor: not-allowed; transform: none !important; box-shadow: none !important; }
+.btn-login { width: 100%; padding: 16px !important; border-radius: 16px !important; font-size: 1.15rem; }
+
+.dual-btn-row { display: flex; gap: 15px; justify-content: center; width: 100%; }
+.dual-btn-row .btn { flex: 1; }
+.top-space-btn { margin-top: 15px; }
+
+.form-group { margin-bottom: 20px; position: relative; }
+.form-group input { width: 100%; background-color: #555770; border: none; border-radius: 14px; padding: 18px 20px; color: #FFFFFF; font-family: 'Poppins', sans-serif; font-weight: 700; font-size: 1.05rem; transition: background-color 0.2s ease; }
+.form-group input::placeholder { color: #A5A6B9; opacity: 1; text-transform: uppercase; font-size: 0.95rem; }
+.form-group input:focus { background-color: #636582; }
+.eye-toggle-btn { position: absolute; right: 15px; top: 50%; transform: translateY(-50%); background: transparent; border: none; cursor: pointer; display: flex; justify-content: center; align-items: center; padding: 5px; border-radius: 50%; transition: background 0.2s; }
+.eye-toggle-btn:hover { background: rgba(255,255,255,0.1); }
+
+/* Modal overlays in general (Notice/Winner popups) — untouched blur behavior */
+.modal-overlay {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100vh; height: 100dvh;
+  background-color: rgba(10, 10, 18, 0.85);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 1000;
+  display: flex; justify-content: center; align-items: center;
+  padding: 20px;
+  /* Same GPU-layer promotion as .full-page-modal, so this overlay's blur can never
+     flash white while the page underneath is being flicked/scrolled. */
+  transform: translateZ(0);
+  will-change: transform;
+  contain: layout paint style;
+  isolation: isolate;
+}
+.modal-overlay.hidden { display: none !important; }
+#custom-alert-overlay { z-index: 9999; }
+
+/* Security Gateway Overlay — SOLID background, no blur, isolated to the login interface only */
+.auth-glass-cover {
+    background-color: #0F0F1A !important;
+    background-image: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+}
+
+.login-gate-wrap { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 400px; margin: 0 auto; }
+.barbarian-character-img { width: 400px; max-width: 65vw; position: relative; z-index: 2; margin-bottom: -68px; pointer-events: none; filter: drop-shadow(0 10px 20px rgba(0,0,0,0.5)); }
+.login-card { max-width: 380px; padding: 40px 28px 30px; text-align: center; position: relative; z-index: 1; width: 100%; }
+.login-title { font-size: 1.9rem; font-weight: 800; letter-spacing: 1px; margin-bottom: 6px; color: #FFFFFF; }
+.login-security-line { font-size: 0.95rem; color: #FFFFFF; font-weight: 700; margin-bottom: 24px; letter-spacing: 0.5px; opacity: 0.92; }
+
+/* Notice Modals */
+.modal-box-card { background: #252538; border: 1px solid rgba(255,255,255,0.1); border-radius: 24px; width: 100%; max-width: 360px; padding: 25px; box-shadow: 0 20px 45px rgba(0,0,0,0.5); will-change: transform, opacity; animation: modalPopIn 0.2s cubic-bezier(0.34, 1.56, 0.64, 1) forwards; position: relative; text-align: center; }
+.modal-body-text { font-size: 0.95rem; color: #E2E2EC; margin-top: 10px; line-height: 1.5; }
+.custom-popup-card { border: 1px solid rgba(255,255,255,0.15); }
+.popup-icon { margin-bottom: 15px; animation: bounceIn 0.5s; }
+.popup-error { border-color: rgba(255,59,48,0.4); box-shadow: 0 10px 40px rgba(255,59,48,0.15); }
+
+@keyframes modalPopIn { from { transform: scale(0.95) translateY(10px); opacity: 0; } to { transform: scale(1) translateY(0); opacity: 1; } }
+@keyframes bounceIn { 0% { transform: scale(0); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+/* Loss-state entrance: a soft, unhurried settle — deliberately calmer than the
+   celebratory modalPopIn bounce used for the Win state. */
+@keyframes softFadeSettle { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+/* Loss-state icon accent: a slow, gentle breathing pulse (not a burst) so the "no prize"
+   moment reads as neutral/reset rather than energetic. */
+@keyframes calmPulseRing { 0%, 100% { box-shadow: 0 0 0 0 rgba(165, 166, 185, 0.22); } 50% { box-shadow: 0 0 0 9px rgba(165, 166, 185, 0); } }
+
+/* Winner Celebration Card Overlays */
+.full-page-modal {
+  position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100dvh;
+  background: rgba(10, 10, 15, 0.9);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  z-index: 2000;
+  display: flex; justify-content: center; align-items: center;
+  padding: 20px; padding-bottom: max(20px, env(safe-area-inset-bottom));
+  overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  /* Fixes the white flicker seen during fast scrolling: iOS/Android render
+     backdrop-filter as its own compositing layer, and without a promoted layer of
+     its own that layer gets dropped and briefly repainted (as solid white) every
+     time a fast flick/scroll forces the compositor to re-flatten the page. Forcing
+     its own GPU layer keeps the blur stable across every frame of the scroll. */
+  transform: translateZ(0);
+  will-change: transform;
+  contain: layout paint style;
+  isolation: isolate;
+}
+.winner-card-premium { background: linear-gradient(145deg, rgba(30, 30, 45, 0.9), rgba(15, 15, 25, 0.95)); border: 1px solid rgba(255, 210, 0, 0.4); border-radius: 24px; width: 100%; max-width: 400px; padding: 30px 25px; text-align: center; box-shadow: 0 25px 60px rgba(0,0,0,0.8), 0 0 30px rgba(255, 210, 0, 0.15); will-change: transform, opacity; animation: modalPopIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; display: flex; flex-direction: column; justify-content: space-between; margin: auto; height: auto; max-height: 90vh; overflow-y: auto; }
+.winner-card-premium::-webkit-scrollbar { display: none; }
+.winner-card-header { margin-bottom: 10px; }
+.glow-text { font-weight: 800; font-size: 1.8rem; color: #FFD200; text-shadow: 0 0 15px rgba(255, 210, 0, 0.5); margin-bottom: 5px; letter-spacing: 1px; }
+.winner-sub-headline { font-size: 0.9rem; color: #A5A6B9; letter-spacing: 2px; text-transform: uppercase; font-weight: 700; }
+.modern-prize-frame { position: relative; border-radius: 16px; overflow: hidden; margin: 0 auto 20px auto; flex-grow: 1; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(255,255,255,0.05); background: rgba(0,0,0,0.3); aspect-ratio: 1 / 1; width: 100%; max-width: 240px; min-height: unset; }
+#winner-card-prize-image { width: 100%; height: 100%; object-fit: cover; display: block; position: absolute; top:0; left:0; will-change: opacity; transform: translateZ(0); }
+.modern-visual-tag { position: absolute; bottom: 12px; right: 12px; background: rgba(0, 0, 0, 0.75); backdrop-filter: blur(5px); padding: 6px 14px; border-radius: 10px; font-size: 0.8rem; font-weight: 800; color: #39FF14; border: 1px solid rgba(52, 199, 89, 0.3); text-transform: uppercase; letter-spacing: 1px; z-index: 5; }
+.modern-meta-box { background: rgba(0, 0, 0, 0.4); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 16px; padding: 20px; margin-bottom: 20px; text-align: left; }
+.meta-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: 1rem; border-bottom: 1px solid rgba(255,255,255,0.03); padding-bottom: 10px; }
+.meta-row:last-child, .id-row { border-bottom: none; padding-bottom: 0; margin-bottom: 0; }
+.meta-label { color: #A5A6B9; font-weight: 700; font-size: 0.85rem; letter-spacing: 0.5px; }
+.meta-value { color: #FFFFFF; font-weight: 700; }
+.text-highlight { color: #FFD200; font-size: 1.1rem; }
+.id-box { display: flex; align-items: center; gap: 10px; background: rgba(255,255,255,0.05); padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); }
+.copy-id-btn { background: transparent; border: none; color: #C1E1FF; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: transform 0.1s; }
+.copy-id-btn:hover { color: #FFFFFF; transform: scale(1.1); }
+.copy-id-btn:active { transform: scale(0.9); }
+.show-more-wrapper { margin-top: 15px; padding-top: 15px; border-top: 1px dashed rgba(255, 255, 255, 0.1); }
+.hidden-admin-data { margin-top: 15px; padding-top: 15px; border-top: 1px dashed rgba(255,255,255,0.1); animation: fadeInAnimation 0.2s forwards; }
+.winner-card-footer { width: 100%; }
+.premium-close-btn { width: 100%; border-radius: 16px; font-size: 1.1rem; padding: 16px; letter-spacing: 1px; }
+
+/* No Prize Outcome Modal — deliberately neutral/grey palette so it never reads as a "win" */
+.no-prize-card-premium { background: linear-gradient(145deg, rgba(32, 32, 42, 0.92), rgba(18, 18, 26, 0.96)); border: 1px solid rgba(165, 166, 185, 0.25); border-radius: 24px; width: 100%; max-width: 400px; padding: 30px 25px; text-align: center; box-shadow: 0 25px 60px rgba(0,0,0,0.8); will-change: transform, opacity; animation: softFadeSettle 0.4s ease-out forwards; display: flex; flex-direction: column; justify-content: space-between; margin: auto; height: auto; max-height: 90vh; overflow-y: auto; }
+.no-prize-card-premium::-webkit-scrollbar { display: none; }
+.no-prize-heading { font-weight: 800; font-size: 1.6rem; color: #E2E2EC; letter-spacing: 1px; margin-bottom: 5px; }
+.no-prize-sub-headline { font-size: 0.85rem; color: #8A8CA3; letter-spacing: 2px; text-transform: uppercase; font-weight: 700; }
+.no-prize-icon-frame { display: flex; align-items: center; justify-content: center; width: 96px; height: 96px; border-radius: 50%; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); margin: 18px auto; animation: calmPulseRing 2.6s ease-in-out infinite; }
+
+/* Dynamic "No Prize" asset frame — same square proportions/behavior as the Winner
+   modal's .modern-prize-frame so an admin-uploaded custom image renders cleanly,
+   but kept in the neutral grey palette so it never reads as a "win" state. */
+.no-prize-visual-frame { border: 1px solid rgba(165, 166, 185, 0.15); background: rgba(0,0,0,0.25); margin: 18px auto 20px auto; }
+#no-prize-card-image { width: 100%; height: 100%; object-fit: cover; display: block; position: absolute; top: 0; left: 0; will-change: opacity; transform: translateZ(0); }
+.no-prize-message-text { font-size: 0.95rem; color: #C1C2D6; line-height: 1.5; margin: 18px 0 22px; }
+.no-prize-close-btn { width: 100%; border-radius: 16px; font-size: 1.05rem; padding: 15px; letter-spacing: 1px; }
+
+/* General utility states */
+.hidden { display: none !important; }
+
+@media (max-width: 400px) {
+    .barbarian-character-img { width: 160px; }
+}
+
+@media (max-height: 680px) {
+    .character-container { max-height: 34vh; margin-bottom: -10vh; margin-top: -4vh; }
+    .hero-barbarian { max-height: 34vh; }
+}
+/* =====================================================================================
+   RENDERING PERFORMANCE LAYER
+   Appended last. Visual output is unchanged — this only reduces per-frame work.
+===================================================================================== */
+
+/* Removes the legacy ~300ms tap delay so controls respond immediately. */
+button, .btn, a {
+    touch-action: manipulation;
+}
+
+/* Honour the OS reduce-motion setting: an accessibility requirement, and it also stops
+   every infinite animation on the page at once on low-powered hardware. */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* =====================================================================================
+   ADAPTIVE DEVICE-TIER LAYER
+   [data-perf] is set on <html> by PerfGovernor in script.js — classified once from
+   device signals (cores/RAM/network), then corrected live against measured frame
+   times. These rules target the handful of properties that are genuinely expensive
+   to composite on constrained GPUs (backdrop-filter blur, animated box-shadow,
+   animated background-position under background-clip:text) and back them off in
+   steps. Layout, structure, and every color/asset stay identical at every tier —
+   only continuous repaint cost changes.
+===================================================================================== */
+
+/* --- MID tier: trim the two costliest continuous repaint loops, keep everything else --- */
+[data-perf="mid"] .shiny-lucky-draw { animation-duration: 4s; }
+[data-perf="mid"] .no-prize-icon-frame { animation-duration: 4.2s; }
+
+/* --- LOW tier: backdrop-filter blur is the single heaviest per-frame cost on a weak
+   mobile GPU, especially stacked (as here) with a modal pop-in transform/opacity
+   animation firing at the same instant. Swapping to a solid near-opaque fill removes
+   that cost entirely while keeping the same visual weight/darkening behind the modal. --- */
+[data-perf="low"] .modal-overlay,
+[data-perf="low"] .full-page-modal {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: rgba(8, 8, 13, 0.97) !important;
+}
+[data-perf="low"] .modern-visual-tag {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: rgba(20, 20, 28, 0.92) !important;
+}
+/* Animated background-position under background-clip:text repaints the glyph run
+   every frame (it can't be GPU-composited the way a transform can) — slow it down
+   substantially rather than cut the effect entirely. */
+[data-perf="low"] .shiny-lucky-draw { animation-duration: 7s; }
+/* Animated box-shadow repaints every frame it's running; freeze on the mid-pulse
+   frame instead of looping so the "no prize" icon still reads as intentional/styled. */
+[data-perf="low"] .no-prize-icon-frame { animation: none; box-shadow: 0 0 0 5px rgba(165, 166, 185, 0.11); }
+/* Drop the secondary drop-shadow layer on carousel cards — cards are the one element
+   animating (scale/opacity) every frame the carousel is settling, so halving their
+   filter cost has an outsized effect versus any other single change on this page. */
+[data-perf="low"] .carousel-card { filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.45)); }
